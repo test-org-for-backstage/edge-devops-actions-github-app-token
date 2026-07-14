@@ -1,0 +1,45 @@
+name: create-action-release
+on:
+  # Allows you to run this workflow manually from the Actions tab
+  workflow_dispatch:
+    inputs:
+      release-ver:
+        description: Release Version (recommend YYYY.0M.MINOR)
+        default: 1.0.0
+        required: true
+
+jobs:
+  CreateReleaseInPublisherRepo:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      contents: write
+    outputs:
+      release-url: ${{ steps.create_release.outputs.release-url }}
+      release-name: ${{ steps.create_release.outputs.release-name }}
+      release-version: ${{ steps.create_release.outputs.release-version }}
+      release-tag: ${{ steps.create_release.outputs.release-tag }}
+
+    steps:
+      # Get token for DevOps Bot Application
+      - name: Get Token for CCIS DevOps Bot
+        id: get_devops_bot_token
+        uses: etn-ccis/edge-devops-actions-github-app-token@v2
+        with:
+          application_id: ${{ secrets.ETN_CCIS_EDGE_DEVOPS_APP_ID }}
+          application_private_key: ${{ secrets.ETN_CCIS_EDGE_DEVOPS_APP_PRIVATE_KEY }}
+          application_installation_org: etn-ccis
+          add_token_to_gitconfig: false
+
+      - name: Release Creation
+        id: create_release
+        uses: etn-ccis/branch-merge-models/actions/github-actions-flow@v5
+        with:
+          repo-admin-token: ${{ steps.get_devops_bot_token.outputs.token }}
+          release-product: EdgeDevOps Actions GitHub App Token
+          release-repo: ${{ GITHUB.REPOSITORY }}
+          release-repo-dest-branch: release
+          release-repo-source-branch: main
+          release-version: ${{ inputs.release-ver }}
+          unlock-merge-commits: true
+          gen-rel-notes: true

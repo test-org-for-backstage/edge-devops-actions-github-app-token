@@ -1,0 +1,119 @@
+name: get_github_app_token
+description: Action for getting an access token from a GitHub application and adding (optionally) it to the .gitconfig.  This can be used instead of a PAT
+
+inputs:
+  add_token_to_gitconfig:
+    required: false
+    default: 'true'
+    description: Add token to .gitconfig file
+  application_id:
+    required: true
+    description: GitHub application app ID
+  application_installation_org:
+    required: false
+    default: test-org-for-backstage
+    description: Private Key from org secrets
+  application_private_key:
+    required: true
+    description: Private Key for the Github app usually sent from org secrets
+  skip_token_revoke:
+    required: false
+    default: 'true'
+    description: Skip revoking the token at the end of the workflow 
+  token_timeout:
+    required: false
+    default: '60'
+    description: Not ready for use yet
+outputs:
+  token:
+    description: "App Access Token to use"
+    value: ${{ steps.get_workflow_token.outputs.token }}
+
+runs:
+  using: composite
+  steps:
+    - id: get-action-info-windows
+      name: Set Action name output variable on Windows
+      if: ${{ runner.os == 'Windows' }}
+      run: |
+        echo "action-name=get_github_app_token" >> $env:GITHUB_OUTPUT
+        echo "action-version=$env:action_version" >> $env:GITHUB_OUTPUT
+        echo "action-repo-name=$env:action_repo" >> $env:GITHUB_OUTPUT
+      shell: pwsh
+      env:
+        action_version: ${{ github.action_ref }}
+        action_repo: ${{ github.action_repository }}
+
+    - id: get-action-info-linux
+      name: Set Action name output variable (Linux)
+      if: ${{ runner.os == 'Linux' }}
+      run: |
+        echo "action-name=get_github_app_token" >> $GITHUB_OUTPUT
+        echo "action-version=$action_ref" >> $GITHUB_OUTPUT
+        echo "action-repo-name=$action_repo" >> $GITHUB_OUTPUT
+      shell: bash
+      env:
+        action_ref: ${{ github.action_ref }}
+        action_repo: ${{ github.action_repository }}
+
+    - name: Get Token for Repo access
+      id: get_workflow_token
+      env:
+        NODE_USE_ENV_PROXY: "1"
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{ inputs.application_id}}
+        private-key: ${{ inputs.application_private_key}}
+        owner: ${{ inputs.application_installation_org}}
+        skip-token-revoke: ${{ inputs.skip_token_revoke}}
+
+    - name: Setup gitconfig to use creds when pulling from private repos on Windows
+      if: ${{ success() && inputs.add_token_to_gitconfig == 'true' && runner.os == 'Windows'}}
+      run: | 
+        echo "Remove any old entries first"
+        #Using a temp file as I couldn't get this to work otherwise
+        Remove-Item "linesToRemove.txt" -Force -ErrorAction Ignore
+        whoami
+        git config --global --list
+        git config --global --get-regexp url >> linesToRemove.txt
+        foreach($line in [System.IO.File]::ReadLines("linesToRemove.txt"))
+        {
+          #Only remove the line(s) for our application ID
+          if ($line.Contains("https://${{ inputs.application_id}}:"))
+          {
+            #remove the stuff after the .insteadof, to allow the unset command to work
+            $trimmedLine = $line.TrimEnd(" `"https://github.com/${{ inputs.application_installation_org}}/`"")
+            git config --global --unset $trimmedLine
+          }
+        }
+
+        echo "Set new entry for our application"
+        git config --global url."https://${{ inputs.application_id}}:${{ steps.get_workflow_token.outputs.token }}@github.com/${{ inputs.application_installation_org}}/".insteadOf "https://github.com/${{ inputs.application_installation_org}}/"
+      shell: pwsh
+
+    - name: Setup gitconfig to use creds when pulling from private repos on Linux
+      if: ${{ success() && inputs.add_token_to_gitconfig == 'true' && runner.os == 'Linux'}}
+      run: |
+        echo "Remove any old entries first"
+        #Using a temp file as I couldn't get this to work otherwise
+        rm -f linesToRemove.txt
+        output=$(git config --global --get-regexp url || true)    # " || true" is needed to prevent the command from failing if there are no entries
+        if [ -n "$output" ]; then    #if output is not empty
+          git config --global --get-regexp url >> linesToRemove.txt
+          echo "Removing old entries"
+          while IFS= read -r line
+          do
+            #Only remove the line(s) for our application ID
+            if [[ $line == *"https://${{ inputs.application_id }}:"* ]]; then
+              #remove the stuff after the .insteadof, to allow the unset command to work
+              trimmedLine=${line%"https://github.com/${{ inputs.application_installation_org }}/\""}
+              git config --global --unset "$trimmedLine"
+            fi
+          done < linesToRemove.txt
+        else
+          echo "No git config entries found for our application"
+        fi
+
+        echo "Setting new entry for our application"
+        git config --global url."https://${{ inputs.application_id }}:${{ steps.get_workflow_token.outputs.token }}@github.com/${{ inputs.application_installation_org }}/".insteadOf "https://github.com/${{ inputs.application_installation_org }}/"
+      shell: bash
